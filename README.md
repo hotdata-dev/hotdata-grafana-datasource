@@ -10,7 +10,8 @@ Query [Hotdata](https://hotdata.dev) instant databases with SQL from Grafana das
 - **Table and time-series panels** — long results pivot to one series per label automatically
 - **Alerting** — queries run in the plugin backend, so alert rules work out of the box
 - **Template variables** — populate dashboard variables from SQL queries
-- **Your dialect** — write HotSQL (native), PostgreSQL, DuckDB, or Snowflake SQL
+- **Your dialect** — write HotSQL (native), PostgreSQL, DuckDB, Snowflake, or ClickHouse SQL
+- **Read-only by design** — `INSERT`, `UPDATE`, `DELETE`, `CREATE` and `DROP` are refused, so a dashboard or alert can never change data
 - **Fast and type-faithful** — results stream Arrow-native from Hotdata into Grafana, so numeric precision and timestamps survive end to end
 
 ## Installation

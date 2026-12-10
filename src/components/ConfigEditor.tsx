@@ -10,6 +10,7 @@ const DIALECTS: Array<ComboboxOption<Dialect>> = [
   { label: 'PostgreSQL', value: 'postgres' },
   { label: 'DuckDB', value: 'duckdb' },
   { label: 'Snowflake', value: 'snowflake' },
+  { label: 'ClickHouse', value: 'clickhouse' },
 ];
 
 const LABEL_WIDTH = 22;

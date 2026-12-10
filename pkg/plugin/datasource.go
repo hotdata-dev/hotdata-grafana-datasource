@@ -163,6 +163,9 @@ func (d *Datasource) query(ctx context.Context, query backend.DataQuery) backend
 	}
 
 	sql := interpolateMacros(qm.RawSql, query.TimeRange, query.Interval)
+	if err := checkReadOnly(sql); err != nil {
+		return backend.ErrDataResponse(backend.StatusBadRequest, err.Error())
+	}
 
 	meta, body, err := d.client.Query(ctx, dbID, sql, dialect)
 	if err != nil {
@@ -183,6 +186,9 @@ func (d *Datasource) query(ctx context.Context, query backend.DataQuery) backend
 			"executionTimeMs": meta.ExecutionTimeMS,
 		},
 	}
+	if meta.Rollup != "" {
+		frame.Meta.Custom.(map[string]any)["rollup"] = meta.Rollup
+	}
 	if qm.Format == "timeseries" {
 		if wide, err := data.LongToWide(frame, nil); err == nil {
 			frame = wide
@@ -196,8 +202,20 @@ func (d *Datasource) query(ctx context.Context, query backend.DataQuery) backend
 		}
 	}
 
-	// Attached after the time-series conversion so the notice survives even if
+	// Attached after the time-series conversion so the notices survive even if
 	// a future SDK version stops carrying Meta over to the wide frame.
+	if meta.Warning != "" {
+		frame.Meta.Notices = append(frame.Meta.Notices, data.Notice{
+			Severity: data.NoticeSeverityWarning,
+			Text:     meta.Warning,
+		})
+	}
+	if text := rollupNotice(meta.Rollup); text != "" {
+		frame.Meta.Notices = append(frame.Meta.Notices, data.Notice{
+			Severity: data.NoticeSeverityInfo,
+			Text:     text,
+		})
+	}
 	if truncated {
 		frame.Meta.Notices = append(frame.Meta.Notices, data.Notice{
 			Severity: data.NoticeSeverityWarning,
@@ -208,9 +226,32 @@ func (d *Datasource) query(ctx context.Context, query backend.DataQuery) backend
 	return backend.DataResponse{Frames: data.Frames{frame}}
 }
 
+// rollupNotice explains the X-Rollup / rollup value in the panel. Results are
+// the same either way; the notice only tells the user why a query was fast or
+// slow. "unavailable" is transient, so it gets no notice.
+func rollupNotice(rollup string) string {
+	switch rollup {
+	case "used":
+		return "Answered from a rollup."
+	case "not_ready":
+		return "A rollup exists for this table but is not ready yet; the query read the table."
+	case "not_matched":
+		return "A rollup exists for this table but cannot answer this query's filter, grouping, bucket width or aggregates; the query read the table."
+	}
+	return ""
+}
+
 func errResponse(err error) backend.DataResponse {
 	var apiErr *hotdata.APIError
 	if errors.As(err, &apiErr) {
+		if apiErr.StatusCode == http.StatusRequestTimeout {
+			// The server stopped the query at its time limit. Retrying the same
+			// query is likely to time out again, so say how to make it cheaper.
+			res := backend.ErrDataResponse(backend.StatusTimeout,
+				"Query timed out on Hotdata. Narrow it (for example with a time filter such as $__timeFilter, or a LIMIT), or read from a rollup.")
+			res.ErrorSource = backend.ErrorSourceDownstream
+			return res
+		}
 		status := backend.StatusInternal
 		if apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 {
 			status = backend.StatusBadRequest
