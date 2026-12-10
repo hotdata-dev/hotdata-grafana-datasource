@@ -42,23 +42,30 @@ var writeKeywords = map[string]bool{
 // lexMode is one reading of the SQL's lexical rules. Dialects disagree: a
 // backslash escapes a quote in ClickHouse and Postgres E'…' strings but not
 // in standard SQL; $$…$$ is a string in Postgres only; # starts a comment in
-// ClickHouse. The plugin cannot know which reading the server uses, so
-// checkReadOnly scans with every mode and refuses if any of them finds a
-// write. Refusing too much is the safe direction.
+// ClickHouse and // in Snowflake; Postgres and DuckDB nest /* */ comments.
+// The plugin cannot know which reading the server uses, so checkReadOnly
+// scans with every combination and refuses if any of them finds a write.
+// Refusing too much is the safe direction.
 type lexMode struct {
 	backslashEscapes bool
 	dollarQuotes     bool
 	hashComments     bool
+	slashComments    bool
+	nestedComments   bool
 }
 
+// lexModes holds every combination of the lexMode flags.
 var lexModes = func() []lexMode {
-	var modes []lexMode
-	for _, b := range []bool{false, true} {
-		for _, d := range []bool{false, true} {
-			for _, h := range []bool{false, true} {
-				modes = append(modes, lexMode{backslashEscapes: b, dollarQuotes: d, hashComments: h})
-			}
-		}
+	const flags = 5
+	modes := make([]lexMode, 0, 1<<flags)
+	for bits := 0; bits < 1<<flags; bits++ {
+		modes = append(modes, lexMode{
+			backslashEscapes: bits&1 != 0,
+			dollarQuotes:     bits&2 != 0,
+			hashComments:     bits&4 != 0,
+			slashComments:    bits&8 != 0,
+			nestedComments:   bits&16 != 0,
+		})
 	}
 	return modes
 }()
@@ -128,16 +135,35 @@ func splitStatements(sql string, m lexMode) [][]token {
 	for i := 0; i < n; {
 		c := sql[i]
 		switch {
-		case c == '-' && i+1 < n && sql[i+1] == '-', c == '#' && m.hashComments:
+		case c == '-' && i+1 < n && sql[i+1] == '-',
+			c == '#' && m.hashComments,
+			c == '/' && i+1 < n && sql[i+1] == '/' && m.slashComments:
 			for i < n && sql[i] != '\n' {
 				i++
 			}
 		case c == '/' && i+1 < n && sql[i+1] == '*':
+			// In nested mode, each /* opens a level and the comment ends when
+			// its */ closes the outermost one.
 			i += 2
-			for i+1 < n && (sql[i] != '*' || sql[i+1] != '/') {
+			level := 1
+			for i+1 < n {
+				if sql[i] == '*' && sql[i+1] == '/' {
+					i += 2
+					if level--; level == 0 {
+						break
+					}
+					continue
+				}
+				if m.nestedComments && sql[i] == '/' && sql[i+1] == '*' {
+					level++
+					i += 2
+					continue
+				}
 				i++
 			}
-			i += 2
+			if level > 0 {
+				i = n
+			}
 		case c == '\'' || c == '"' || c == '`':
 			// A doubled quote inside the literal is an escaped quote, and in
 			// backslash mode so is \'.

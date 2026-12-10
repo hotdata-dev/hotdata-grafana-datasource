@@ -714,6 +714,7 @@ func TestCheckReadOnly(t *testing.T) {
 		"  select * from t",
 		"-- DELETE in a comment\nSELECT 1",
 		"/* DROP TABLE t */ SELECT 1",
+		"SELECT 1 / 2, 4 // 2",
 		"SELECT 'DELETE FROM t; DROP TABLE t'",
 		`SELECT "update", "delete" FROM t`,
 		"WITH x AS (SELECT 1) SELECT * FROM x",
@@ -760,6 +761,13 @@ func TestCheckReadOnly(t *testing.T) {
 		"SELECT 1; # '\nDELETE FROM t; -- '",
 		// Without dollar quoting, $$ is not a string.
 		"SELECT $$; DELETE FROM t; $$",
+		// Nested block comment (Postgres, DuckDB): the quote is inside the
+		// comment, so DELETE runs.
+		"SELECT 1 /* /* */ ' */; DELETE FROM t; -- '",
+		// Nested block comment hiding the real first keyword.
+		"/* /* */ SELECT */ DELETE FROM t",
+		// // comment (Snowflake) hides the opening quote.
+		"SELECT 1; // '\nDELETE FROM t; -- '",
 		// Data-modifying CTE.
 		"WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
 	}

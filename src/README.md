@@ -22,7 +22,7 @@ Query [Hotdata](https://hotdata.dev) instant databases with SQL from Grafana das
 | Field | Value |
 |---|---|
 | API URL | `https://api.hotdata.dev` (default) |
-| API key | Workspace API key (`hd_…`), stored encrypted |
+| API key | Workspace API key (`hd_…`), stored encrypted. Use a key with `read` permission only: the plugin refuses write statements, and a read-only key makes the server refuse them too. |
 | Workspace ID | `work…`, from `hotdata workspaces list` |
 | Default database ID | `dbid…`, used when a query does not pick one |
 | Default SQL dialect | Applied when a query does not override it |

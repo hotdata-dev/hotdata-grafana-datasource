@@ -34,7 +34,7 @@ Requires Grafana 12.3 or later.
 ## Getting started
 
 1. In Grafana, go to **Connections → Data sources → Add data source** and pick **Hotdata**.
-2. Enter your workspace API key (`hd_…`), workspace ID, and a default database, then **Save & test**.
+2. Enter your workspace API key (`hd_…`), workspace ID, and a default database, then **Save & test**. Use a key with `read` permission only, so the server refuses writes as well as the plugin.
 3. Add a panel, write SQL, and use the macros below for time-range-aware queries:
 
 ```sql
