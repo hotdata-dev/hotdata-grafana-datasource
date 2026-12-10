@@ -715,6 +715,7 @@ func TestCheckReadOnly(t *testing.T) {
 		"-- DELETE in a comment\nSELECT 1",
 		"/* DROP TABLE t */ SELECT 1",
 		"SELECT 1 / 2, 4 // 2",
+		"SELECT * FROM t WHERE id IN (SELECT id FROM u)",
 		"SELECT 'DELETE FROM t; DROP TABLE t'",
 		`SELECT "update", "delete" FROM t`,
 		"WITH x AS (SELECT 1) SELECT * FROM x",
@@ -768,6 +769,9 @@ func TestCheckReadOnly(t *testing.T) {
 		"/* /* */ SELECT */ DELETE FROM t",
 		// // comment (Snowflake) hides the opening quote.
 		"SELECT 1; // '\nDELETE FROM t; -- '",
+		// SELECT … INTO creates a table.
+		"SELECT * INTO t2 FROM t",
+		"WITH x AS (SELECT 1) SELECT * INTO t2 FROM x",
 		// Data-modifying CTE.
 		"WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
 	}

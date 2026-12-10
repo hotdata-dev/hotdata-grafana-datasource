@@ -112,6 +112,12 @@ func checkStatements(stmts [][]token) error {
 		if !readKeywords[kw] {
 			return fmt.Errorf("only read queries are allowed: %s statements are refused by the Hotdata datasource", kw)
 		}
+		// SELECT … INTO t creates table t in Postgres and DataFusion.
+		for _, t := range stmt {
+			if t.word == "INTO" && t.depth == first.depth {
+				return fmt.Errorf("only read queries are allowed: SELECT … INTO statements are refused by the Hotdata datasource")
+			}
+		}
 	}
 	return nil
 }
