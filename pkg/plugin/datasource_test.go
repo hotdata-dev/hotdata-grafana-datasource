@@ -726,7 +726,9 @@ func TestCheckReadOnly(t *testing.T) {
 		"VALUES (1), (2)",
 		"SELECT 1;",
 		"SELECT 1; SELECT 2",
-		"SELECT $$DROP TABLE t$$",
+		`SELECT 'C:\path', 'a\d+'`,
+		"SELECT * FROM t WHERE action = 'DELETE'",
+		"WITH x AS (SELECT replace(a, 'b', 'c') AS a FROM t) SELECT * FROM x",
 		"SELECT * FROM t WHERE x = $name",
 		"",
 	}
@@ -749,6 +751,17 @@ func TestCheckReadOnly(t *testing.T) {
 		"WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
 		"EXPLAIN ANALYZE DELETE FROM t",
 		"/* comment */ DROP TABLE t",
+		// Backslash-escaped quote (ClickHouse, Postgres E''): the server sees
+		// the string '\'' and then runs DELETE.
+		`SELECT '\''; DELETE FROM t; --'`,
+		// Standard SQL: 'C:\' is a whole string, so DELETE runs.
+		`SELECT 'C:\'; DELETE FROM t; --'`,
+		// # comment (ClickHouse) hides the opening quote.
+		"SELECT 1; # '\nDELETE FROM t; -- '",
+		// Without dollar quoting, $$ is not a string.
+		"SELECT $$; DELETE FROM t; $$",
+		// Data-modifying CTE.
+		"WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
 	}
 	for _, sql := range refused {
 		if err := checkReadOnly(sql); err == nil {

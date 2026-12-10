@@ -148,13 +148,7 @@ func (c *Client) Query(ctx context.Context, databaseID, sql, dialect string) (Ru
 	if err != nil {
 		return RunMeta{}, nil, fmt.Errorf("decoding query response: %w", err)
 	}
-	meta := RunMeta{
-		QueryRunID:      qr.QueryRunID,
-		ResultID:        qr.ResultID,
-		ExecutionTimeMS: qr.ExecutionTimeMS,
-		Warning:         qr.Warning,
-		Rollup:          qr.Rollup,
-	}
+	meta := RunMeta(qr)
 	if id := resp.Header.Get("X-Result-Id"); id != "" {
 		meta.ResultID = id
 	}
