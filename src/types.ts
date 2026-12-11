@@ -2,7 +2,7 @@ import { DataSourceJsonData } from '@grafana/data';
 import { DataQuery } from '@grafana/schema';
 
 export type QueryFormat = 'table' | 'timeseries';
-export type Dialect = 'hotsql' | 'postgres' | 'duckdb' | 'snowflake';
+export type Dialect = 'hotsql' | 'postgres' | 'duckdb' | 'snowflake' | 'clickhouse';
 
 export interface HotdataQuery extends DataQuery {
   rawSql: string;

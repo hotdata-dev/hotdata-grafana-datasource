@@ -10,6 +10,7 @@ const DIALECTS: Array<ComboboxOption<Dialect>> = [
   { label: 'PostgreSQL', value: 'postgres' },
   { label: 'DuckDB', value: 'duckdb' },
   { label: 'Snowflake', value: 'snowflake' },
+  { label: 'ClickHouse', value: 'clickhouse' },
 ];
 
 const LABEL_WIDTH = 22;
@@ -58,7 +59,7 @@ export function ConfigEditor(props: Props) {
           label="API key"
           labelWidth={LABEL_WIDTH}
           interactive
-          tooltip="Workspace API key (hd_…). Stored encrypted and only used by the plugin backend."
+          tooltip="Workspace API key (hd_…). Use a key with read permission only, so the server refuses writes. Stored encrypted and only used by the plugin backend."
         >
           <SecretInput
             required

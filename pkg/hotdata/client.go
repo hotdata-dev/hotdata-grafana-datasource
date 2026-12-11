@@ -75,6 +75,12 @@ type RunMeta struct {
 	QueryRunID      string
 	ResultID        string
 	ExecutionTimeMS int64
+	// Warning is a server note about the run, such as why the result could
+	// not be saved. Empty when there is none.
+	Warning string
+	// Rollup says whether a rollup answered the query: "used", "not_ready",
+	// "not_matched" or "unavailable". Empty when no table read has a rollup.
+	Rollup string
 }
 
 // arrowStreamType is the media type Hotdata uses for Arrow IPC streams, both
@@ -97,6 +103,7 @@ type queryResponse struct {
 	ResultID        string `json:"result_id"`
 	ExecutionTimeMS int64  `json:"execution_time_ms"`
 	Warning         string `json:"warning"`
+	Rollup          string `json:"rollup"`
 }
 
 type queryRunStatus struct {
@@ -105,6 +112,8 @@ type queryRunStatus struct {
 	ResultID        string `json:"result_id"`
 	ExecutionTimeMS int64  `json:"execution_time_ms"`
 	ErrorMessage    string `json:"error_message"`
+	WarningMessage  string `json:"warning_message"`
+	Rollup          string `json:"rollup"`
 }
 
 // Query executes SQL in the given database and returns the complete result
@@ -128,6 +137,8 @@ func (c *Client) Query(ctx context.Context, databaseID, sql, dialect string) (Ru
 			QueryRunID:      resp.Header.Get("X-Query-Run-Id"),
 			ResultID:        resp.Header.Get("X-Result-Id"),
 			ExecutionTimeMS: execMS,
+			Warning:         resp.Header.Get("X-Query-Warning"),
+			Rollup:          resp.Header.Get("X-Rollup"),
 		}, resp.Body, nil
 	}
 
@@ -137,7 +148,7 @@ func (c *Client) Query(ctx context.Context, databaseID, sql, dialect string) (Ru
 	if err != nil {
 		return RunMeta{}, nil, fmt.Errorf("decoding query response: %w", err)
 	}
-	meta := RunMeta{QueryRunID: qr.QueryRunID, ResultID: qr.ResultID, ExecutionTimeMS: qr.ExecutionTimeMS}
+	meta := RunMeta(qr)
 	if id := resp.Header.Get("X-Result-Id"); id != "" {
 		meta.ResultID = id
 	}
@@ -148,7 +159,7 @@ func (c *Client) Query(ctx context.Context, databaseID, sql, dialect string) (Ru
 		}
 	}
 	if meta.ResultID == "" {
-		msg := qr.Warning
+		msg := meta.Warning
 		if msg == "" {
 			msg = "no result id returned"
 		}
@@ -193,7 +204,13 @@ func (c *Client) pollRun(ctx context.Context, runID, databaseID string) (RunMeta
 				QueryRunID:      st.ID,
 				ResultID:        st.ResultID,
 				ExecutionTimeMS: st.ExecutionTimeMS,
+				Warning:         st.WarningMessage,
+				Rollup:          st.Rollup,
 			}, nil
+		case "interrupted":
+			// The run stopped before finishing (e.g. a worker restart). The
+			// API documents it as safe to retry.
+			return RunMeta{}, fmt.Errorf("query interrupted before it finished: run it again")
 		case "failed", "cancelled":
 			msg := st.ErrorMessage
 			if msg == "" {

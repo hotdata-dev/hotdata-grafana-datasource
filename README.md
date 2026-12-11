@@ -10,7 +10,8 @@ Query [Hotdata](https://hotdata.dev) instant databases with SQL from Grafana das
 - **Table and time-series panels** — long results pivot to one series per label automatically
 - **Alerting** — queries run in the plugin backend, so alert rules work out of the box
 - **Template variables** — populate dashboard variables from SQL queries
-- **Your dialect** — write HotSQL (native), PostgreSQL, DuckDB, or Snowflake SQL
+- **Your dialect** — write HotSQL (native), PostgreSQL, DuckDB, Snowflake, or ClickHouse SQL
+- **Read-only by design** — `INSERT`, `UPDATE`, `DELETE`, `CREATE` and `DROP` are refused, so a dashboard or alert can never change data
 - **Fast and type-faithful** — results stream Arrow-native from Hotdata into Grafana, so numeric precision and timestamps survive end to end
 
 ## Installation
@@ -33,7 +34,7 @@ Requires Grafana 12.3 or later.
 ## Getting started
 
 1. In Grafana, go to **Connections → Data sources → Add data source** and pick **Hotdata**.
-2. Enter your workspace API key (`hd_…`), workspace ID, and a default database, then **Save & test**.
+2. Enter your workspace API key (`hd_…`), workspace ID, and a default database, then **Save & test**. Use a key with `read` permission only, so the server refuses writes as well as the plugin.
 3. Add a panel, write SQL, and use the macros below for time-range-aware queries:
 
 ```sql

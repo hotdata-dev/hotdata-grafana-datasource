@@ -12,7 +12,9 @@ Query [Hotdata](https://hotdata.dev) instant databases with SQL from Grafana das
 - Raw SQL editor with completion for macros, tables, and columns from your workspace schema
 - Table and time-series formats (long results pivot to one series per label automatically)
 - Alerting support (queries run in the plugin backend)
-- Dialect choice: HotSQL (native), PostgreSQL, DuckDB, or Snowflake — transpiled server-side
+- Dialect choice: HotSQL (native), PostgreSQL, DuckDB, Snowflake, or ClickHouse — transpiled server-side
+- Read-only: write statements (`INSERT`, `UPDATE`, `DELETE`, `CREATE`, `DROP`, …) are refused before they reach Hotdata
+- Panel notices for server warnings and for whether a rollup answered the query
 - Handles Hotdata's async query lifecycle, rate-limit backpressure, and idle-workspace cold starts
 
 ## Configuration
@@ -20,7 +22,7 @@ Query [Hotdata](https://hotdata.dev) instant databases with SQL from Grafana das
 | Field | Value |
 |---|---|
 | API URL | `https://api.hotdata.dev` (default) |
-| API key | Workspace API key (`hd_…`), stored encrypted |
+| API key | Workspace API key (`hd_…`), stored encrypted. Use a key with `read` permission only: the plugin refuses write statements, and a read-only key makes the server refuse them too. |
 | Workspace ID | `work…`, from `hotdata workspaces list` |
 | Default database ID | `dbid…`, used when a query does not pick one |
 | Default SQL dialect | Applied when a query does not override it |

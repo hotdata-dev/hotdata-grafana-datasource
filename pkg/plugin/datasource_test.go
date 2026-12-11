@@ -83,6 +83,10 @@ type serverOpts struct {
 	resultNotReady  int32         // fetches that return a 202 "processing" placeholder first
 	postUnavailable bool          // POST /v1/query answers 503 (never retryable: could re-run SQL)
 	postCount       *atomic.Int32 // when set, counts POST /v1/query requests
+	timeout         bool          // POST /v1/query answers 408: the query hit the time limit
+	runInterrupted  bool          // the async run ends "interrupted"
+	warning         string        // X-Query-Warning on the Arrow response, warning_message on the run
+	rollup          string        // X-Rollup on the Arrow response, rollup on the run
 }
 
 // newContractServer serves the captured Hotdata v1 wire contract.
@@ -127,6 +131,11 @@ func newContractServer(t *testing.T, opts serverOpts) (*httptest.Server, *atomic
 			_, _ = w.Write([]byte(`{"error":{"message":"async_after_ms must be at least 1000","code":"BAD_REQUEST"}}`))
 			return
 		}
+		if opts.timeout {
+			w.WriteHeader(http.StatusRequestTimeout)
+			_, _ = w.Write([]byte(`{"error":{"message":"query exceeded the time limit","code":"QUERY_TIMEOUT"}}`))
+			return
+		}
 		if opts.tooLarge {
 			w.Header().Set("X-Result-Id", "rslt1")
 			w.WriteHeader(http.StatusAccepted)
@@ -147,6 +156,12 @@ func newContractServer(t *testing.T, opts serverOpts) (*httptest.Server, *atomic
 		w.Header().Set("X-Result-Id", "rslt1")
 		w.Header().Set("X-Total-Row-Count", "2")
 		w.Header().Set("X-Execution-Time-Ms", "2")
+		if opts.warning != "" {
+			w.Header().Set("X-Query-Warning", opts.warning)
+		}
+		if opts.rollup != "" {
+			w.Header().Set("X-Rollup", opts.rollup)
+		}
 		_, _ = w.Write(arrowBody)
 	})
 	// Production contract: query-runs and results are database-scoped.
@@ -166,11 +181,22 @@ func newContractServer(t *testing.T, opts serverOpts) (*httptest.Server, *atomic
 			_, _ = w.Write([]byte(`{"id":"qrun1","status":"running"}`))
 			return
 		}
+		if opts.runInterrupted {
+			_, _ = w.Write([]byte(`{"id":"qrun1","status":"interrupted"}`))
+			return
+		}
 		if opts.runFails {
 			_, _ = w.Write([]byte(`{"id":"qrun1","status":"failed","error_message":"table 'default.public.t' not found"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"id":"qrun1","status":"succeeded","result_id":"rslt1","row_count":2,"execution_time_ms":1500}`))
+		run := map[string]any{"id": "qrun1", "status": "succeeded", "result_id": "rslt1", "row_count": 2, "execution_time_ms": 1500}
+		if opts.warning != "" {
+			run["warning_message"] = opts.warning
+		}
+		if opts.rollup != "" {
+			run["rollup"] = opts.rollup
+		}
+		_ = json.NewEncoder(w).Encode(run)
 	})
 	resultFetches := &atomic.Int32{}
 	mux.HandleFunc("GET /v1/results/rslt1", func(w http.ResponseWriter, r *http.Request) {
@@ -601,5 +627,157 @@ func TestCheckHealthMissingKey(t *testing.T) {
 	}
 	if res.Status != backend.HealthStatusError || !strings.Contains(res.Message, "API key") {
 		t.Fatalf("expected API key error, got %s: %s", res.Status, res.Message)
+	}
+}
+
+// frameNotices returns the notice texts on the response's only frame.
+func frameNotices(t *testing.T, res backend.DataResponse) []string {
+	t.Helper()
+	if res.Error != nil {
+		t.Fatalf("unexpected error: %v", res.Error)
+	}
+	var out []string
+	for _, n := range res.Frames[0].Meta.Notices {
+		out = append(out, n.Text)
+	}
+	return out
+}
+
+// The Arrow fast path carries the warning and rollup as headers.
+func TestQueryDataWarningAndRollupHeaders(t *testing.T) {
+	srv, _ := newContractServer(t, serverOpts{warning: "result could not be saved", rollup: "used"})
+	ds := newTestDatasource(srv)
+
+	res := runQuery(t, ds, `{"rawSql":"SELECT * FROM t","format":"table"}`)
+	notices := strings.Join(frameNotices(t, res), " | ")
+	if !strings.Contains(notices, "result could not be saved") || !strings.Contains(notices, "Answered from a rollup") {
+		t.Errorf("notices = %q", notices)
+	}
+	if got := res.Frames[0].Meta.Custom.(map[string]any)["rollup"]; got != "used" {
+		t.Errorf("custom rollup = %v, want used", got)
+	}
+}
+
+// An async run carries the warning and rollup in the run status.
+func TestQueryDataWarningAndRollupFromRun(t *testing.T) {
+	srv, _ := newContractServer(t, serverOpts{async: true, warning: "slow scan", rollup: "not_matched"})
+	ds := newTestDatasource(srv)
+
+	res := runQuery(t, ds, `{"rawSql":"SELECT * FROM t","format":"table"}`)
+	notices := strings.Join(frameNotices(t, res), " | ")
+	if !strings.Contains(notices, "slow scan") || !strings.Contains(notices, "cannot answer this query") {
+		t.Errorf("notices = %q", notices)
+	}
+}
+
+func TestQueryDataTimeout(t *testing.T) {
+	srv, _ := newContractServer(t, serverOpts{timeout: true})
+	ds := newTestDatasource(srv)
+
+	res := runQuery(t, ds, `{"rawSql":"SELECT * FROM t","format":"table"}`)
+	if res.Status != backend.StatusTimeout {
+		t.Errorf("status = %v, want timeout", res.Status)
+	}
+	if res.Error == nil || !strings.Contains(res.Error.Error(), "timed out") {
+		t.Errorf("error = %v", res.Error)
+	}
+}
+
+func TestQueryDataRunInterrupted(t *testing.T) {
+	srv, _ := newContractServer(t, serverOpts{async: true, runInterrupted: true})
+	ds := newTestDatasource(srv)
+
+	res := runQuery(t, ds, `{"rawSql":"SELECT * FROM t","format":"table"}`)
+	if res.Error == nil || !strings.Contains(res.Error.Error(), "interrupted") {
+		t.Errorf("error = %v", res.Error)
+	}
+}
+
+// Write statements are refused before any request reaches the API.
+func TestQueryDataRefusesWrites(t *testing.T) {
+	posts := &atomic.Int32{}
+	srv, _ := newContractServer(t, serverOpts{postCount: posts})
+	ds := newTestDatasource(srv)
+
+	res := runQuery(t, ds, `{"rawSql":"DELETE FROM t WHERE $__timeFilter(ts)","format":"table"}`)
+	if res.Error == nil || !strings.Contains(res.Error.Error(), "DELETE") {
+		t.Errorf("error = %v", res.Error)
+	}
+	if posts.Load() != 0 {
+		t.Errorf("write reached the API: %d POSTs", posts.Load())
+	}
+}
+
+func TestCheckReadOnly(t *testing.T) {
+	allowed := []string{
+		"SELECT 1",
+		"  select * from t",
+		"-- DELETE in a comment\nSELECT 1",
+		"/* DROP TABLE t */ SELECT 1",
+		"SELECT 1 / 2, 4 // 2",
+		"SELECT * FROM t WHERE id IN (SELECT id FROM u)",
+		"SELECT 'DELETE FROM t; DROP TABLE t'",
+		`SELECT "update", "delete" FROM t`,
+		"WITH x AS (SELECT 1) SELECT * FROM x",
+		"WITH RECURSIVE x AS (SELECT 1 UNION ALL SELECT 1 FROM x) SELECT * FROM x",
+		"(SELECT 1) UNION (SELECT 2)",
+		"EXPLAIN SELECT 1",
+		"EXPLAIN ANALYZE SELECT * FROM t",
+		"SHOW TABLES",
+		"DESCRIBE t",
+		"VALUES (1), (2)",
+		"SELECT 1;",
+		"SELECT 1; SELECT 2",
+		`SELECT 'C:\path', 'a\d+'`,
+		"SELECT * FROM t WHERE action = 'DELETE'",
+		"WITH x AS (SELECT replace(a, 'b', 'c') AS a FROM t) SELECT * FROM x",
+		"SELECT * FROM t WHERE x = $name",
+		"",
+	}
+	for _, sql := range allowed {
+		if err := checkReadOnly(sql); err != nil {
+			t.Errorf("checkReadOnly(%q) = %v, want allowed", sql, err)
+		}
+	}
+
+	refused := []string{
+		"INSERT INTO t VALUES (1)",
+		"update t set x = 1",
+		"DELETE FROM t",
+		"DROP TABLE t",
+		"CREATE TABLE t AS SELECT 1",
+		"ALTER TABLE t ADD COLUMN x INT",
+		"TRUNCATE t",
+		"SELECT 1; DELETE FROM t",
+		"WITH x AS (SELECT 1) DELETE FROM t",
+		"WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
+		"EXPLAIN ANALYZE DELETE FROM t",
+		"/* comment */ DROP TABLE t",
+		// Backslash-escaped quote (ClickHouse, Postgres E''): the server sees
+		// the string '\'' and then runs DELETE.
+		`SELECT '\''; DELETE FROM t; --'`,
+		// Standard SQL: 'C:\' is a whole string, so DELETE runs.
+		`SELECT 'C:\'; DELETE FROM t; --'`,
+		// # comment (ClickHouse) hides the opening quote.
+		"SELECT 1; # '\nDELETE FROM t; -- '",
+		// Without dollar quoting, $$ is not a string.
+		"SELECT $$; DELETE FROM t; $$",
+		// Nested block comment (Postgres, DuckDB): the quote is inside the
+		// comment, so DELETE runs.
+		"SELECT 1 /* /* */ ' */; DELETE FROM t; -- '",
+		// Nested block comment hiding the real first keyword.
+		"/* /* */ SELECT */ DELETE FROM t",
+		// // comment (Snowflake) hides the opening quote.
+		"SELECT 1; // '\nDELETE FROM t; -- '",
+		// SELECT … INTO creates a table.
+		"SELECT * INTO t2 FROM t",
+		"WITH x AS (SELECT 1) SELECT * INTO t2 FROM x",
+		// Data-modifying CTE.
+		"WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+	}
+	for _, sql := range refused {
+		if err := checkReadOnly(sql); err == nil {
+			t.Errorf("checkReadOnly(%q) = nil, want refused", sql)
+		}
 	}
 }

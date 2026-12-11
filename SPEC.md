@@ -63,7 +63,11 @@ All requests: `Authorization: Bearer <api-key>`, `x-workspace-id: work…`. Quer
 **Operational behavior:**
 - `429` with `OVERLOADED` code + `Retry-After` header under load — retry with honor, cap 3 attempts.
 - Cold start: first query against an idle workspace blocks ~10–20s while the worker wakes. Not an error.
-- Dialects: `hotsql` (default), `postgres`, `duckdb`, `snowflake` — non-hotsql is transpiled server-side, read-only.
+- Dialects: `hotsql` (default), `postgres`, `duckdb`, `snowflake`, `clickhouse` — non-hotsql is transpiled server-side, read-only.
+- Writes: `POST /v1/query` accepts `INSERT`/`UPDATE`/`DELETE`/`CREATE TABLE`/`DROP TABLE` for keys with write permission. The plugin refuses every non-read statement before sending it (`pkg/plugin/readonly.go`).
+- `408`: the query hit the server time limit. Not retried; shown as a timeout with a hint to narrow the query.
+- Run status `interrupted`: the run stopped before finishing and is safe to retry; shown as an error asking to run it again.
+- `X-Query-Warning` / `X-Rollup` (Arrow) or `warning` / `rollup` (JSON, query runs): shown as panel notices; `rollup` is also in frame `meta.custom`.
 - Errors carry stable codes alongside messages — branch on the code, not the sentence. Body shape: `{"error":{"code","message"}}` (a few endpoints send `{"error":"code"}`).
 
 ## 4. Query execution flow (backend)
@@ -118,7 +122,7 @@ interface HotdataQuery extends DataQuery {
   rawSql: string;
   databaseId?: string;                 // falls back to datasource default
   format: 'table' | 'timeseries' | 'logs';
-  dialect?: 'hotsql' | 'postgres' | 'duckdb' | 'snowflake';
+  dialect?: 'hotsql' | 'postgres' | 'duckdb' | 'snowflake' | 'clickhouse';
 }
 ```
 

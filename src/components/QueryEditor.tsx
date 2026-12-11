@@ -17,6 +17,7 @@ const DIALECTS: Array<ComboboxOption<Dialect>> = [
   { label: 'PostgreSQL', value: 'postgres' },
   { label: 'DuckDB', value: 'duckdb' },
   { label: 'Snowflake', value: 'snowflake' },
+  { label: 'ClickHouse', value: 'clickhouse' },
 ];
 
 const toOption = (db: DatabaseResource): ComboboxOption<string> => ({

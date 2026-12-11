@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Refuse write statements. The Hotdata API now runs `INSERT`, `UPDATE`, `DELETE`, `CREATE TABLE` and `DROP TABLE` when the API key has write permission; the plugin rejects them before they are sent, so dashboards and alerts stay read-only.
+- Add the ClickHouse SQL dialect.
+- Show server warnings (`X-Query-Warning`) as panel notices. They were dropped for results returned inline as Arrow.
+- Show whether a rollup answered the query, as a panel notice and in frame metadata (`meta.custom.rollup`).
+- A query stopped at the server time limit (`408`) shows a timeout error with a hint to narrow it.
+- A query run that ends `interrupted` shows a clear "run it again" error instead of "unexpected status".
+- Update grafana-plugin-sdk-go to v0.303.3, `@grafana/*` packages to 13.1.12 (the newest that support React 18), and the create-plugin tooling to 10.2.2.
+
 ## 1.1.0
 
 - Build backend binaries with Go 1.27.3, fixing GO-2026-6809 (crypto/x509 trusted compromised intermediate certificates), and update grafana-plugin-sdk-go to v0.297.0.
